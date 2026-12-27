@@ -117,7 +117,13 @@ export function assemble(input, output, tag) {
     }
   }
   assert.deepEqual(readdirSync(input).sort(), expectedFiles.sort(), 'Unexpected delivery files');
-  return { ...info, hashes };
+  // Older source revisions only accept their original marker when mirroring releases.
+  const { releaseMarker = 'lynkit-release' } = info;
+  assert(
+    releaseMarker === 'lynkit-release' || releaseMarker === 'nashquant-release',
+    'Unknown release marker',
+  );
+  return { ...info, hashes, releaseMarker };
 }
 
 const gh = (...args) =>
@@ -164,7 +170,7 @@ function publish(input, refName, eventSha, payloadSha, repo) {
   const dir = mkdtempSync(join(tmpdir(), 'nashquant-public-'));
   try {
     const info = assemble(input, dir, tag);
-    const marker = '<!-- lynkit-release ' + info.revision + ' -->';
+    const marker = '<!-- ' + info.releaseMarker + ' ' + info.revision + ' -->';
     const releases = listReleases(base);
     const existing = releases.find((r) => r.tag_name === tag);
     if (existing)

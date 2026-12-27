@@ -70,7 +70,8 @@ test('accepts legacy, alias and separately signed packages for exactly one build
   for (const alias of [undefined, 'NashQuant']) {
     deliver(alias);
     const dir = output();
-    const { hashes } = assemble(input, dir, 'v' + version);
+    const { hashes, releaseMarker } = assemble(input, dir, 'v' + version);
+    assert.equal(releaseMarker, 'lynkit-release');
     assert.equal(Object.keys(hashes).length, alias ? 6 : 3);
     assert.deepEqual(readdirSync(dir).sort(), Object.keys(hashes).sort());
     for (const [file, digest] of Object.entries(hashes)) {
@@ -94,12 +95,18 @@ test('accepts legacy, alias and separately signed packages for exactly one build
   deliver('../other');
   assert.throws(() => assemble(input, output(), 'v' + version), /Unapproved Windows asset alias/);
 
+  const invalid = JSON.stringify({ version, revision, notes: '', releaseMarker: 'unknown' });
+  write('publication.json', invalid);
+  send('LynKit', invalid, zip);
+  assert.throws(() => assemble(input, output(), 'v' + version), /Unknown release marker/);
+
   const branded = Buffer.from('new package');
   const info = JSON.stringify({
     version,
     revision,
     notes: '',
     windowsAssetAlias: 'NashQuant',
+    releaseMarker: 'nashquant-release',
     brandedArchive: { bytes: branded.length, sha256: sha(branded) },
   });
   write('publication.json', info);
@@ -109,7 +116,8 @@ test('accepts legacy, alias and separately signed packages for exactly one build
   write('nashquant-00', branded);
   write('NashQuant-windows-x64.zip.sha256', sha(branded) + '  NashQuant-windows-x64.zip\n');
   const dir = output();
-  const { hashes } = assemble(input, dir, 'v' + version);
+  const { hashes, releaseMarker } = assemble(input, dir, 'v' + version);
+  assert.equal(releaseMarker, 'nashquant-release');
   assert.equal(Object.keys(hashes).length, 6);
   assert.deepEqual(readFileSync(join(dir, 'LynKit-windows-x64.zip')), zip);
   assert.deepEqual(readFileSync(join(dir, 'NashQuant-windows-x64.zip')), branded);

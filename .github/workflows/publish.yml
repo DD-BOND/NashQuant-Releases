@@ -22,7 +22,9 @@ jobs:
       - name: Mark the reviewed publisher revision
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=lynkit/protected-publisher --silent
+        run: |
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=lynkit/protected-publisher --silent
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=nashquant/protected-publisher --silent
   publish:
     name: Linux · 验签并发布 Windows 附件
     if: >-
