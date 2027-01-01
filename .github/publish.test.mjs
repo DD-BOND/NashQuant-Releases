@@ -132,3 +132,108 @@ test('accepts legacy, alias and separately signed packages for exactly one build
   write('NashQuant-windows-x64.json', readFileSync(join(input, 'LynKit-windows-x64.json')));
   assert.throws(() => assemble(input, output(), 'v' + version));
 });
+
+test('accepts nashquant-only deliveries and rejects conflicting or stray legacy files', async (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'publisher-only-test-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const file of ['publish.mjs', 'release-retention.mjs']) {
+    copyFileSync(new URL('./' + file, import.meta.url), join(root, file));
+  }
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+  const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url');
+  writeFileSync(join(root, 'windows-update-public-key.txt'), raw.toString('base64'));
+  const { assemble } = await import(pathToFileURL(join(root, 'publish.mjs')).href);
+  const sha = (value) => createHash('sha256').update(value).digest('hex');
+  const zip = Buffer.from('nashquant only package');
+  const input = join(root, 'delivery');
+  mkdirSync(input);
+  const write = (name, data) => writeFileSync(join(input, name), data);
+  const revision = 'c'.repeat(40);
+  const version = '1.8.0';
+  const send = (info, data = zip) => {
+    const body = Buffer.from(
+      JSON.stringify({
+        revision,
+        publicationSha256: sha(info),
+        release: { protocol: 1, fromGithub: true, build: { version } },
+        archive: { bytes: data.length, sha256: sha(data) },
+      }),
+    );
+    write(
+      'NashQuant-windows-x64.json',
+      JSON.stringify({
+        manifest: body.toString('base64'),
+        signature: sign(null, body, privateKey).toString('base64'),
+      }),
+    );
+  };
+  const info = JSON.stringify({
+    version,
+    revision,
+    notes: '',
+    releaseMarker: 'nashquant-release',
+    windowsAssetMode: 'nashquant-only',
+  });
+  write('publication.json', info);
+  write('nashquant-00', zip);
+  write('NashQuant-windows-x64.zip.sha256', sha(zip) + '  NashQuant-windows-x64.zip\n');
+  send(info);
+  const output = () => mkdtempSync(join(root, 'output-'));
+  const dir = output();
+  const { hashes, releaseMarker } = assemble(input, dir, 'v' + version);
+  assert.equal(releaseMarker, 'nashquant-release');
+  assert.deepEqual(Object.keys(hashes).sort(), [
+    'NashQuant-windows-x64.json',
+    'NashQuant-windows-x64.zip',
+    'NashQuant-windows-x64.zip.sha256',
+  ]);
+  assert.deepEqual(readdirSync(dir).sort(), Object.keys(hashes).sort());
+  assert.deepEqual(readFileSync(join(dir, 'NashQuant-windows-x64.zip')), zip);
+  for (const [file, digest] of Object.entries(hashes)) {
+    assert.equal(sha(readFileSync(join(dir, file))), digest);
+  }
+
+  // Tampered publication.json fails verification.
+  write('publication.json', info.replace('""', '"tampered"'));
+  assert.throws(() => assemble(input, output(), 'v' + version), /differ from the signed delivery/);
+  write('publication.json', info);
+
+  // Tampered archive fails verification.
+  write('nashquant-00', Buffer.alloc(zip.length));
+  assert.throws(() => assemble(input, output(), 'v' + version), /Archive differs/);
+  write('nashquant-00', zip);
+
+  // Invalid windowsAssetMode is rejected.
+  const badMode = JSON.stringify({
+    version,
+    revision,
+    notes: '',
+    releaseMarker: 'nashquant-release',
+    windowsAssetMode: 'other',
+  });
+  write('publication.json', badMode);
+  send(badMode);
+  assert.throws(() => assemble(input, output(), 'v' + version), /Unapproved Windows asset mode/);
+
+  // Conflicting alias/brandedArchive fields are rejected.
+  const conflicting = JSON.stringify({
+    version,
+    revision,
+    notes: '',
+    releaseMarker: 'nashquant-release',
+    windowsAssetMode: 'nashquant-only',
+    windowsAssetAlias: 'NashQuant',
+  });
+  write('publication.json', conflicting);
+  send(conflicting);
+  assert.throws(() => assemble(input, output(), 'v' + version), /Conflicting Windows asset fields/);
+
+  // Stray legacy files in delivery directory are rejected.
+  write('publication.json', info);
+  send(info);
+  write('LynKit-windows-x64.json', '{}');
+  assert.throws(() => assemble(input, output(), 'v' + version), /Unexpected delivery files/);
+  rmSync(join(input, 'LynKit-windows-x64.json'));
+  write('archive-00', zip);
+  assert.throws(() => assemble(input, output(), 'v' + version), /Unexpected delivery files/);
+});

@@ -95,25 +95,38 @@ export function assemble(input, output, tag) {
     return manifest;
   }
 
-  const legacy = unpack(archive, envelope, 'archive-');
-  if (info.windowsAssetAlias !== undefined || info.brandedArchive !== undefined) {
-    assert.equal(info.windowsAssetAlias, 'NashQuant', 'Unapproved Windows asset alias');
-    const branded = 'NashQuant-windows-x64.zip';
-    const brandedEnvelope = 'NashQuant-windows-x64.json';
-    if (info.brandedArchive !== undefined) {
-      // Only the archive may differ. Both manifests must sign the same executable and build.
-      const current = unpack(branded, brandedEnvelope, 'nashquant-');
-      assert.deepEqual(current.archive, info.brandedArchive, 'Unexpected branded archive');
-      assert.deepEqual({ ...current, archive: legacy.archive }, legacy, 'Mismatched Windows builds');
-    } else {
-      // Deliveries from the transition period used identical archives with two public names.
-      const sum = Buffer.from(hashes[archive] + '  ' + branded + '\n');
-      copyFileSync(join(output, archive), join(output, branded));
-      copyFileSync(join(output, envelope), join(output, brandedEnvelope));
-      writeFileSync(join(output, branded + '.sha256'), sum);
-      hashes[branded] = hashes[archive];
-      hashes[brandedEnvelope] = hashes[envelope];
-      hashes[branded + '.sha256'] = sha256(sum);
+  if (info.windowsAssetMode !== undefined) {
+    assert.equal(info.windowsAssetMode, 'nashquant-only', 'Unapproved Windows asset mode');
+    assert(
+      info.windowsAssetAlias === undefined && info.brandedArchive === undefined,
+      'Conflicting Windows asset fields',
+    );
+    unpack('NashQuant-windows-x64.zip', 'NashQuant-windows-x64.json', 'nashquant-');
+  } else {
+    const legacy = unpack(archive, envelope, 'archive-');
+    if (info.windowsAssetAlias !== undefined || info.brandedArchive !== undefined) {
+      assert.equal(info.windowsAssetAlias, 'NashQuant', 'Unapproved Windows asset alias');
+      const branded = 'NashQuant-windows-x64.zip';
+      const brandedEnvelope = 'NashQuant-windows-x64.json';
+      if (info.brandedArchive !== undefined) {
+        // Only the archive may differ. Both manifests must sign the same executable and build.
+        const current = unpack(branded, brandedEnvelope, 'nashquant-');
+        assert.deepEqual(current.archive, info.brandedArchive, 'Unexpected branded archive');
+        assert.deepEqual(
+          { ...current, archive: legacy.archive },
+          legacy,
+          'Mismatched Windows builds',
+        );
+      } else {
+        // Deliveries from the transition period used identical archives with two public names.
+        const sum = Buffer.from(hashes[archive] + '  ' + branded + '\n');
+        copyFileSync(join(output, archive), join(output, branded));
+        copyFileSync(join(output, envelope), join(output, brandedEnvelope));
+        writeFileSync(join(output, branded + '.sha256'), sum);
+        hashes[branded] = hashes[archive];
+        hashes[brandedEnvelope] = hashes[envelope];
+        hashes[branded + '.sha256'] = sha256(sum);
+      }
     }
   }
   assert.deepEqual(readdirSync(input).sort(), expectedFiles.sort(), 'Unexpected delivery files');
